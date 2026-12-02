@@ -72,3 +72,53 @@ def list_categories():
             return [r[0] for r in cur.fetchall()]
     finally:
         conn.close()
+
+
+
+def keyword_search(query, category=None, min_price=None, max_price=None, limit=10):
+    cleaned, parsed_max = parse_price(query)
+    if max_price is None:
+        max_price = parsed_max
+
+    document = "to_tsvector('english', name || ' ' || description)"
+    conditions = [f"{document} @@ q"]
+    params = [cleaned]
+    if category:
+        conditions.append("category = %s")
+        params.append(category)
+    if min_price is not None:
+        conditions.append("price >= %s")
+        params.append(min_price)
+    if max_price is not None:
+        conditions.append("price <= %s")
+        params.append(max_price)
+    params.append(limit)
+
+    sql = f"""
+        SELECT id, name, description, price, category,
+               ts_rank({document}, q) AS score
+        FROM products, plainto_tsquery('english', %s) AS q
+        WHERE {" AND ".join(conditions)}
+        ORDER BY score DESC
+        LIMIT %s
+    """
+
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+            rows = cur.fetchall()
+    finally:
+        conn.close()
+
+    return [
+        {
+            "id": r[0],
+            "name": r[1],
+            "description": r[2],
+            "price": float(r[3]),
+            "category": r[4],
+            "score": round(float(r[5]), 4),
+        }
+        for r in rows
+    ]
